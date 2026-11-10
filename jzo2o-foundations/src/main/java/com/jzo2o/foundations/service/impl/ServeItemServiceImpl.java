@@ -15,8 +15,10 @@ import com.jzo2o.common.model.PageResult;
 import com.jzo2o.foundations.constants.RedisConstants;
 import com.jzo2o.foundations.enums.FoundationStatusEnum;
 import com.jzo2o.foundations.mapper.ServeItemMapper;
+import com.jzo2o.foundations.mapper.ServeMapper;
 import com.jzo2o.foundations.mapper.ServeTypeMapper;
 import com.jzo2o.foundations.model.domain.ServeItem;
+import com.jzo2o.foundations.model.domain.Serve;
 import com.jzo2o.foundations.model.domain.ServeType;
 import com.jzo2o.foundations.model.dto.request.ServeItemPageQueryReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServeItemUpsertReqDTO;
@@ -47,6 +49,9 @@ public class ServeItemServiceImpl extends ServiceImpl<ServeItemMapper, ServeItem
 
     @Resource
     private ServeTypeMapper serveTypeMapper;
+
+    @Resource
+    private ServeMapper serveMapper;
 
     /**
      * 服务项新增
@@ -162,7 +167,13 @@ public class ServeItemServiceImpl extends ServiceImpl<ServeItemMapper, ServeItem
         }
 
         //有区域在使用该服务将无法禁用（存在关联的区域服务且状态为上架表示有区域在使用该服务项）
-        //todo
+        //select count(*) from serve where serve_item_id = 服务id and sale_status = 2
+        LambdaQueryWrapper<Serve> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Serve::getServeItemId, id).eq(Serve::getSaleStatus, 2);
+        Integer count = serveMapper.selectCount(wrapper);
+        if (count > 0) {
+            throw new ForbiddenOperationException("当前服务正在被其它区域使用,不能禁用");
+        }
 
         //更新禁用状态
         LambdaUpdateWrapper<ServeItem> updateWrapper = Wrappers.<ServeItem>lambdaUpdate().eq(ServeItem::getId, id).set(ServeItem::getActiveStatus, FoundationStatusEnum.DISABLE.getStatus());
