@@ -10,6 +10,9 @@ import com.jzo2o.foundations.model.dto.request.RegionUpsertReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServePageQueryReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServeUpsertReqDTO;
 import com.jzo2o.foundations.model.dto.response.RegionResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeResDTO;
 
 import java.util.List;
@@ -46,4 +49,34 @@ public interface IServeService extends IService<Serve> {
      * @param id 区域服务id
      */
     void offSale(Long id);
+    /**
+     * 查询指定区域下上架的服务分类及项目信息
+     *
+     * @param regionId 区域id
+     * @return 服务分类及项目信息
+     */
+    List<ServeCategoryResDTO> firstPageServeList(Long regionId);
+    /**
+     * 查询指定区域下上架且热门的服务项目信息
+     *
+     * @param regionId 区域id
+     * @return 服务项目信息
+     */
+    List<ServeAggregationSimpleResDTO> hotServeList(Long regionId);
+
+    /**
+     * 查询服务详情
+     *
+     * @param id 服务id
+     * @return 服务详情信息
+     */
+    ServeAggregationSimpleResDTO findById(Long id);
+
+    /**
+     * 查询当前区域下上架服务对应的分类
+     *
+     * @param regionId 区域id
+     * @return 当前区域下上架服务对应的分类
+     */
+    List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId);
 }

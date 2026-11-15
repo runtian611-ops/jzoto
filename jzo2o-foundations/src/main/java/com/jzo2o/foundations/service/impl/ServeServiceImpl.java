@@ -1,6 +1,7 @@
 package com.jzo2o.foundations.service.impl;
 
 import cn.hutool.core.bean.BeanUtil;
+import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjectUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -12,6 +13,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.jzo2o.api.foundations.dto.response.RegionSimpleResDTO;
 import com.jzo2o.common.expcetions.ForbiddenOperationException;
 import com.jzo2o.common.model.PageResult;
+import com.jzo2o.common.utils.CollUtils;
 import com.jzo2o.foundations.enums.FoundationStatusEnum;
 import com.jzo2o.foundations.mapper.CityDirectoryMapper;
 import com.jzo2o.foundations.mapper.RegionMapper;
@@ -26,6 +28,9 @@ import com.jzo2o.foundations.model.dto.request.RegionUpsertReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServePageQueryReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServeUpsertReqDTO;
 import com.jzo2o.foundations.model.dto.response.RegionResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeResDTO;
 import com.jzo2o.foundations.service.IConfigRegionService;
 import com.jzo2o.foundations.service.IRegionService;
@@ -36,6 +41,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
+import java.util.Collections;
 import java.util.List;
 import com.jzo2o.foundations.service.IServeService;
 /**
@@ -127,6 +133,44 @@ public class ServeServiceImpl extends ServiceImpl<ServeMapper, Serve> implements
         baseMapper.updateById(serve);
     }
 
+    /**
+     * 查询指定区域下上架且热门的服务项目信息
+     *
+     * @param regionId 区域id
+     * @return 服务项目信息
+     */
+    @Override
+    public List<ServeAggregationSimpleResDTO> hotServeList(Long regionId) {
+        //1 对区域进行校验
+        Region region = regionMapper.selectById(regionId);
+        if(ObjectUtil.isNull(region)||region.getActiveStatus()!=2) {
+            return Collections.emptyList();
+        }
+        //2 查询指定区域下上架且热门的服务项目类型
+        return baseMapper.hotServeList(regionId);
+    }
+
+    @Override
+    public List<ServeCategoryResDTO> firstPageServeList(Long regionId) {
+        //1 对区域进行校验
+        Region region = regionMapper.selectById(regionId);
+        if(ObjectUtil.isNull(region)||region.getActiveStatus()!=2) {
+            return Collections.emptyList();
+        }
+        //2 查询指定区域下上架的服务分类及项目信息
+        List<ServeCategoryResDTO> list = baseMapper.findListByRegionId(regionId);
+        if(CollUtil.isEmpty(list)) {
+            return Collections.emptyList();
+        }
+        //3. 截取
+        list = CollUtil.sub(list, 0, Math.min(list.size(), 2));//服务类型截取
+        list.forEach(e ->
+                //服务项目截取
+                e.setServeResDTOList(CollUtil.sub(e.getServeResDTOList(), 0, Math.min(e.getServeResDTOList().size(), 4)))
+        );
+        return list;
+    }
+
     @Override
     public void deleteById(Long id) {
         //根据主键查询记录，当状态不为草稿状态不能删除
@@ -141,5 +185,53 @@ public class ServeServiceImpl extends ServiceImpl<ServeMapper, Serve> implements
     public PageResult<ServeResDTO> findByPage(ServePageQueryReqDTO servePageQueryReqDTO) {
         return PageHelperUtils.selectPage(servePageQueryReqDTO,
                 () -> baseMapper.queryListByRegionId(servePageQueryReqDTO.getRegionId()));
+    }
+
+    /**
+     * 查询服务详情
+     *
+     * @param id 服务id
+     * @return 服务详情信息
+     */
+    @Override
+    public ServeAggregationSimpleResDTO findById(Long id) {
+        //1. 根据服务id去serve表中查询服务信息(内含服务项目id)
+        Serve serve = baseMapper.selectById(id);
+        if (ObjectUtil.isNull(serve)) {
+            throw new ForbiddenOperationException("服务不存在");
+        }
+
+        //2. 根据服务项目id去serve_item表中查询服务项目信息
+        ServeItem serveItem = serveItemMapper.selectById(serve.getServeItemId());
+        if (ObjectUtil.isNull(serveItem)) {
+            throw new ForbiddenOperationException("服务项目不存在");
+        }
+
+        //3. 将两部分内容组装成返回结果
+        ServeAggregationSimpleResDTO dto = BeanUtil.copyProperties(serve, ServeAggregationSimpleResDTO.class);
+        dto.setServeItemName(serveItem.getName());
+        dto.setServeItemImg(serveItem.getImg());
+        dto.setDetailImg(serveItem.getDetailImg());
+        dto.setUnit(serveItem.getUnit());
+
+        return dto;
+    }
+
+    /**
+     * 查询当前区域下上架服务对应的分类
+     *
+     * @param regionId 区域id
+     * @return 当前区域下上架服务对应的分类
+     */
+    @Override
+    public List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId) {
+        //1 对区域进行校验
+        Region region = regionMapper.selectById(regionId);
+        if (ObjectUtil.isNull(region) || region.getActiveStatus() != 2) {
+            return Collections.emptyList();
+        }
+
+        //2 查询当前区域下上架服务对应的分类
+        return baseMapper.findServeTypeListByRegionId(regionId);
     }
 }

@@ -40,6 +40,9 @@ import java.util.List;
 @Service
 public class AddressBookServiceImpl extends ServiceImpl<AddressBookMapper, AddressBook> implements IAddressBookService {
 
+    @Resource
+    private MapApi mapApi;
+
     @Override
     public List<AddressBookResDTO> getByUserIdAndCity(Long userId, String city) {
 
@@ -51,5 +54,134 @@ public class AddressBookServiceImpl extends ServiceImpl<AddressBookMapper, Addre
             return new ArrayList<>();
         }
         return BeanUtils.copyToList(addressBooks, AddressBookResDTO.class);
+    }
+
+    /**
+     * 新增地址
+     *
+     * @param addressBookUpsertReqDTO 地址信息
+     */
+    @Override
+    public void add(AddressBookUpsertReqDTO addressBookUpsertReqDTO) {
+        //拿到当前用户id
+        Long userId = UserContext.currentUserId();
+        //1: 如果将新增的地址设置为默认，则将当前用户的其他地址设置为非默认
+        if (addressBookUpsertReqDTO.getIsDefault() == 1) {
+            this.lambdaUpdate().set(AddressBook::getIsDefault, 0).eq(AddressBook::getUserId, userId).update();
+        }
+        //2：拷贝赋值，传入用户
+        AddressBook addressBook = BeanUtil.copyProperties(addressBookUpsertReqDTO, AddressBook.class);
+        addressBook.setUserId(userId);
+        //3：如果请求体中没有经纬度。则调用第三方api根据详细地址获取经纬度
+        if (ObjectUtil.isEmpty(addressBookUpsertReqDTO.getLocation())){
+            //组装详细地址
+            String completeAddress = addressBookUpsertReqDTO.getProvince() +
+                    addressBookUpsertReqDTO.getCity() +
+                    addressBookUpsertReqDTO.getCounty() +
+                    addressBookUpsertReqDTO.getAddress();
+
+            //远程请求高德获取经纬度
+            LocationResDTO locationDto = mapApi.getLocationByAddress(completeAddress);
+            //经纬度（字符串格式），经度在前，维度在后
+            String location = locationDto.getLocation();
+            //经纬度
+            addressBookUpsertReqDTO.setLocation(location);
+        }
+        if(StringUtils.isNotEmpty(addressBookUpsertReqDTO.getLocation())){
+            // 解析经纬度
+            // 经度
+            addressBook.setLon(NumberUtils.parseDouble(addressBookUpsertReqDTO.getLocation().split(",")[0]));
+            // 纬度
+            addressBook.setLat(NumberUtils.parseDouble(addressBookUpsertReqDTO.getLocation().split(",")[1]));
+        }
+        //4：保存地址到数据库
+        getBaseMapper().insert(addressBook);
+    }
+    @Override
+    public AddressBookResDTO findDefaultAddress() {
+        //用户id  默认地址
+        //select * from address_book where user_id = 登录用户 and is_default = 1
+        AddressBook addressBook = this.lambdaQuery()
+                .eq(AddressBook::getUserId, UserContext.currentUserId())//登录用户id
+                .eq(AddressBook::getIsDefault, 1)//默认地址
+                .one();
+        if (ObjectUtil.isNull(addressBook)) {
+            return null;
+        }
+
+        //转换
+        return BeanUtil.copyProperties(addressBook, AddressBookResDTO.class);
+    }
+
+    @Override
+    public PageResult<AddressBookResDTO> page(AddressBookPageQueryReqDTO addressBookPageQueryReqDTO) {
+
+        //设置分页参数
+        Page<AddressBook> page = PageUtils.parsePageQuery(addressBookPageQueryReqDTO, AddressBook.class);
+
+        //设置查询条件
+        LambdaQueryWrapper<AddressBook> wrapper =
+                Wrappers.<AddressBook>lambdaQuery().eq(AddressBook::getUserId, UserContext.currentUserId());
+
+        //分页查询
+        Page<AddressBook> serveTypePage = baseMapper.selectPage(page, wrapper);
+
+        return PageUtils.toPage(serveTypePage, AddressBookResDTO.class);
+    }
+
+    @Override
+    @Transactional
+    public void updateAddressBook(Long id, AddressBookUpsertReqDTO addressBookUpsertReqDTO) {
+        //1. 如果新增地址设为默认，则将当前用户的其它地址设置为非默认
+        if (1 == addressBookUpsertReqDTO.getIsDefault()) {
+            this.lambdaUpdate().set(AddressBook::getIsDefault, 0)
+                    .eq(AddressBook::getUserId, UserContext.currentUserId())
+                    .update();
+        }
+
+        //2. 拷贝赋值
+        AddressBook addressBook = BeanUtil.toBean(addressBookUpsertReqDTO, AddressBook.class);
+        addressBook.setId(id);
+
+        //3. 如果请求体中没有经纬度，则调用第三方api根据详细地址获取经纬度
+        if (ObjectUtil.isEmpty(addressBookUpsertReqDTO.getLocation())) {
+            //组装详细地址
+            String completeAddress = addressBookUpsertReqDTO.getProvince() +
+                    addressBookUpsertReqDTO.getCity() +
+                    addressBookUpsertReqDTO.getCounty() +
+                    addressBookUpsertReqDTO.getAddress();
+            //远程请求高德获取经纬度
+            LocationResDTO locationDto = mapApi.getLocationByAddress(completeAddress);
+            //经纬度(字符串格式：经度,纬度),经度在前，纬度在后
+            String location = locationDto.getLocation();
+            addressBookUpsertReqDTO.setLocation(location);
+        }
+
+        if (StringUtils.isNotEmpty(addressBookUpsertReqDTO.getLocation())) {
+            // 经度
+            addressBook.setLon(NumberUtils.parseDouble(addressBookUpsertReqDTO.getLocation().split(",")[0]));
+            // 纬度
+            addressBook.setLat(NumberUtils.parseDouble(addressBookUpsertReqDTO.getLocation().split(",")[1]));
+        }
+
+        //4. 执行修改
+        baseMapper.updateById(addressBook);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    @Override
+    public void updateDefaultStatus(Long id, Integer flag) {
+        //如果设默认地址，先把其他地址取消默认
+        if (1 == flag) {
+            this.lambdaUpdate().set(AddressBook::getIsDefault, 0)
+                    .eq(AddressBook::getUserId, UserContext.currentUserId())
+                    .update();
+        }
+
+        //2. 修改
+        AddressBook addressBook = new AddressBook();
+        addressBook.setId(id);
+        addressBook.setIsDefault(flag);
+        getBaseMapper().updateById(addressBook);
     }
 }
