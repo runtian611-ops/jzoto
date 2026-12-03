@@ -10,6 +10,8 @@ import com.jzo2o.foundations.model.dto.request.RegionUpsertReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServePageQueryReqDTO;
 import com.jzo2o.foundations.model.dto.request.ServeUpsertReqDTO;
 import com.jzo2o.foundations.model.dto.response.RegionResDTO;
+import com.jzo2o.api.foundations.dto.response.ServeAggregationResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeSimpleResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO;
@@ -79,4 +81,22 @@ public interface IServeService extends IService<Serve> {
      * @return 当前区域下上架服务对应的分类
      */
     List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId);
+
+    /**
+     * 服务搜索
+     *
+     * @param cityCode    城市编码
+     * @param keyword     关键词
+     * @param serveTypeId 服务类型id
+     * @return 服务项目信息
+     */
+    List<ServeSimpleResDTO> search(String cityCode, String keyword, Long serveTypeId);
+
+    /**
+     * 根据ID查询服务详情
+     *
+     * @param id 服务id
+     * @return 服务详情
+     */
+    ServeAggregationResDTO findServeDetailById(Long id);
 }

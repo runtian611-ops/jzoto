@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.jzo2o.orders.history.mapper.OrdersStatisticsMapper">
+
+    <!-- 按天统计订单, 输出字段下单日期、有效订单数、取消订单数、关闭订单数、有效订单总金额 -->
+    <select id="selectDayStatistics" resultType="com.jzo2o.orders.history.model.domain.OrdersStatistics">
+        select day                                           as statTime,
+               sum(if(orders_status = 500, 1, 0))            as effectiveOrderNum,
+               sum(if(orders_status = 600, 1, 0))            as cancelOrderNum,
+               sum(if(orders_status = 700, 1, 0))            as closeOrderNum,
+               sum(if(orders_status = 500, total_amount, 0)) as effectiveOrderTotalAmount
+        from history_orders_sync
+        where day > #{day}
+        group by day
+    </select>
+</mapper>

@@ -3,6 +3,8 @@ package com.jzo2o.foundations.service.impl;
 import cn.hutool.core.bean.BeanUtil;
 import cn.hutool.core.collection.CollUtil;
 import cn.hutool.core.util.ObjectUtil;
+import cn.hutool.core.util.StrUtil;
+import cn.hutool.json.JSONUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -11,9 +13,11 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.jzo2o.api.foundations.dto.response.RegionSimpleResDTO;
+import com.jzo2o.api.foundations.dto.response.ServeAggregationResDTO;
 import com.jzo2o.common.expcetions.ForbiddenOperationException;
 import com.jzo2o.common.model.PageResult;
 import com.jzo2o.common.utils.CollUtils;
+import com.jzo2o.foundations.constants.RedisConstants;
 import com.jzo2o.foundations.enums.FoundationStatusEnum;
 import com.jzo2o.foundations.mapper.CityDirectoryMapper;
 import com.jzo2o.foundations.mapper.RegionMapper;
@@ -32,18 +36,32 @@ import com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeResDTO;
+import com.jzo2o.foundations.model.dto.response.ServeSimpleResDTO;
 import com.jzo2o.foundations.service.IConfigRegionService;
 import com.jzo2o.foundations.service.IRegionService;
 import com.jzo2o.mysql.utils.PageHelperUtils;
 import com.jzo2o.mysql.utils.PageUtils;
+import org.elasticsearch.action.search.SearchRequest;
+import org.elasticsearch.action.search.SearchResponse;
+import org.elasticsearch.client.RequestOptions;
+import org.elasticsearch.client.RestHighLevelClient;
+import org.elasticsearch.index.query.BoolQueryBuilder;
+import org.elasticsearch.index.query.QueryBuilders;
+import org.elasticsearch.search.sort.SortOrder;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import javax.annotation.Resource;
+import java.io.IOException;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Collectors;
 import com.jzo2o.foundations.service.IServeService;
+
 /**
  * 区域服务管理
  *
@@ -57,6 +75,8 @@ public class ServeServiceImpl extends ServiceImpl<ServeMapper, Serve> implements
     private ServeItemMapper serveItemMapper;
     @Autowired
     private RegionMapper regionMapper;
+    @Autowired
+    private RestHighLevelClient client;
 
     /**
      * 批量新增服务
@@ -139,6 +159,18 @@ public class ServeServiceImpl extends ServiceImpl<ServeMapper, Serve> implements
      * @param regionId 区域id
      * @return 服务项目信息
      */
+    //添加热门服务缓存
+    @Caching(
+            cacheable = {
+                    //返回数据为空，则缓存空值30分钟，这样可以避免缓存穿透
+                    @Cacheable(value = RedisConstants.CacheName.HOT_SERVE, key = "#regionId",
+                            unless = "#result.size() > 0", cacheManager = RedisConstants.CacheManager.THIRTY_MINUTES),
+
+                    //返回值不为空，则永久缓存数据
+                    @Cacheable(value = RedisConstants.CacheName.HOT_SERVE, key = "#regionId",
+                            unless = "#result.size() == 0", cacheManager = RedisConstants.CacheManager.FOREVER)
+            }
+    )
     @Override
     public List<ServeAggregationSimpleResDTO> hotServeList(Long regionId) {
         //1 对区域进行校验
@@ -149,7 +181,24 @@ public class ServeServiceImpl extends ServiceImpl<ServeMapper, Serve> implements
         //2 查询指定区域下上架且热门的服务项目类型
         return baseMapper.hotServeList(regionId);
     }
+    /**
+     * 查询指定区域下上架的服务分类及项目信息
+     *
+     * @param regionId 区域id
+     * @return 服务分类及项目信息
+     */
+    //添加缓存
+    @Caching(
+            cacheable = {
+                    //返回数据为空，则缓存空值30分钟，这样可以避免缓存穿透
+                    @Cacheable(value = RedisConstants.CacheName.SERVE_ICON, key ="#regionId" ,
+                            unless ="#result.size() > 0",cacheManager = RedisConstants.CacheManager.THIRTY_MINUTES),
 
+                    //返回值不为空，则永久缓存数据
+                    @Cacheable(value = RedisConstants.CacheName.SERVE_ICON, key ="#regionId" ,
+                            unless ="#result.size() == 0",cacheManager = RedisConstants.CacheManager.FOREVER)
+            }
+    )
     @Override
     public List<ServeCategoryResDTO> firstPageServeList(Long regionId) {
         //1 对区域进行校验
@@ -233,5 +282,61 @@ public class ServeServiceImpl extends ServiceImpl<ServeMapper, Serve> implements
 
         //2 查询当前区域下上架服务对应的分类
         return baseMapper.findServeTypeListByRegionId(regionId);
+    }
+
+    /**
+     * 服务搜索
+     *
+     * @param cityCode    城市编码
+     * @param keyword     关键词
+     * @param serveTypeId 服务类型id
+     * @return 服务项目信息
+     */
+    @Override
+    public List<ServeSimpleResDTO> search(String cityCode, String keyword, Long serveTypeId) {
+        //1. 创建请求对象
+        SearchRequest request = new SearchRequest("serve_aggregation");
+
+        //2. 封装请求参数
+        BoolQueryBuilder boolQuery = QueryBuilders.boolQuery();
+        //城市编码
+        boolQuery.must(QueryBuilders.termQuery("city_code", cityCode));
+        //服务类型id
+        if (serveTypeId != null) {
+            boolQuery.must(QueryBuilders.termQuery("serve_type_id", serveTypeId));
+        }
+        //关键词
+        if (StrUtil.isNotEmpty(keyword)) {
+            boolQuery.must(QueryBuilders.multiMatchQuery(keyword, "serve_item_name", "serve_type_name"));
+        }
+        request.source().query(boolQuery);//查询
+        request.source().sort("serve_item_sort_num", SortOrder.ASC);//排序
+
+        //3. 执行请求
+        SearchResponse response = null;
+        try {
+            response = client.search(request, RequestOptions.DEFAULT);
+        } catch (IOException e) {
+            throw new RuntimeException(e);
+        }
+
+        //4. 处理返回结果   List<ServeSimpleResDTO>
+        if (response.getHits().getTotalHits().value == 0) {
+            return List.of();
+        }
+        return Arrays.stream(response.getHits().getHits())
+                .map(e -> JSONUtil.toBean(e.getSourceAsString(), ServeSimpleResDTO.class))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * 根据ID查询服务详情
+     *
+     * @param id 服务id
+     * @return 服务详情
+     */
+    @Override
+    public ServeAggregationResDTO findServeDetailById(Long id) {
+        return baseMapper.findServeDetailById(id);
     }
 }

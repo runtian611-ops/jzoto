@@ -1,6 +1,7 @@
 package com.jzo2o.foundations.controller.consumer;
 
 
+import com.jzo2o.foundations.model.dto.response.ServeSimpleResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeAggregationSimpleResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeAggregationTypeSimpleResDTO;
 import com.jzo2o.foundations.model.dto.response.ServeCategoryResDTO;
@@ -41,5 +42,11 @@ public class ServeController {
     @ApiOperation("查询当前区域下上架服务对应的分类")
     public List<ServeAggregationTypeSimpleResDTO> serveTypeList(Long regionId) {
         return serveService.serveTypeList(regionId);
+    }
+
+    @GetMapping("/search")
+    @ApiOperation("服务搜索")
+    public List<ServeSimpleResDTO> search(String cityCode, String keyword, Long serveTypeId) {
+        return serveService.search(cityCode, keyword, serveTypeId);
     }
 }
